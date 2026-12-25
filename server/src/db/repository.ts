@@ -41,10 +41,8 @@ export interface DbApproval {
   updatedAt: string;
 }
 
-export interface DbSecret {
-  workspaceId: string;
+export interface DbIntegrationMeta {
   provider: string;
-  encryptedValue: string;
   redactedHint: string;
   updatedAt: string;
 }
@@ -58,11 +56,39 @@ export interface DbWorkflowEvent {
   timestamp: string;
 }
 
+export interface DbSecret extends DbIntegrationMeta {
+  workspaceId: string;
+  encryptedValue: string;
+}
+
+export interface IRepository {
+  readonly kind: 'memory' | 'postgres';
+  createUser(params: { email: string; passwordHash: string; workspaceName?: string }): Promise<DbUser>;
+  getUserByEmail(email: string): Promise<DbUser | undefined>;
+  listProjects(workspaceId: string): Promise<DbProject[]>;
+  createProject(workspaceId: string, input: { name: string; url: string; niche?: string }): Promise<DbProject>;
+  getProject(workspaceId: string, projectId: string): Promise<DbProject | undefined>;
+  listCampaigns(workspaceId: string): Promise<DbCampaign[]>;
+  createCampaign(workspaceId: string, input: { projectId: string; goal: string }): Promise<DbCampaign>;
+  listApprovals(workspaceId: string): Promise<DbApproval[]>;
+  createApproval(workspaceId: string, input: Omit<DbApproval, 'id' | 'workspaceId' | 'updatedAt' | 'status'>): Promise<DbApproval>;
+  decideApproval(workspaceId: string, approvalId: string, status: 'approved' | 'rejected', decidedBy: string, note?: string): Promise<DbApproval | undefined>;
+  setEncryptedSecret(workspaceId: string, provider: string, plaintext: string, masterKey: string): Promise<DbIntegrationMeta>;
+  getDecryptedSecret(workspaceId: string, provider: string, masterKey: string): Promise<string | null>;
+  listIntegrations(workspaceId: string): Promise<DbIntegrationMeta[]>;
+  deleteSecret(workspaceId: string, provider: string): Promise<boolean>;
+  appendEvent(workspaceId: string, runId: string, type: string, message: string): Promise<DbWorkflowEvent>;
+  listEvents(workspaceId: string): Promise<DbWorkflowEvent[]>;
+  ping?(): Promise<boolean>;
+  close?(): Promise<void>;
+}
+
 /**
- * Tenant-scoped repository enforcing workspaceId on every read and write.
- * Swap backing arrays for Supabase/Postgres driver when DATABASE_URL is provisioned.
+ * In-memory tenant-scoped repository used for local development and fast unit tests
+ * when DATABASE_URL is not configured.
  */
-export class TenantRepository {
+export class TenantRepository implements IRepository {
+  readonly kind = 'memory' as const;
   private users = new Map<string, DbUser>();
   private projects: DbProject[] = [];
   private campaigns: DbCampaign[] = [];
@@ -70,7 +96,7 @@ export class TenantRepository {
   private secrets: DbSecret[] = [];
   private events: DbWorkflowEvent[] = [];
 
-  createUser(params: { email: string; passwordHash: string; workspaceName?: string }): DbUser {
+  async createUser(params: { email: string; passwordHash: string; workspaceName?: string }): Promise<DbUser> {
     const email = params.email.trim().toLowerCase();
     if (this.users.has(email)) throw new Error('Account already exists for this email.');
     const workspaceId = `ws_${crypto.randomBytes(6).toString('hex')}`;
@@ -86,15 +112,15 @@ export class TenantRepository {
     return user;
   }
 
-  getUserByEmail(email: string): DbUser | undefined {
+  async getUserByEmail(email: string): Promise<DbUser | undefined> {
     return this.users.get(email.trim().toLowerCase());
   }
 
-  listProjects(workspaceId: string): DbProject[] {
+  async listProjects(workspaceId: string): Promise<DbProject[]> {
     return this.projects.filter((p) => p.workspaceId === workspaceId);
   }
 
-  createProject(workspaceId: string, input: { name: string; url: string; niche?: string }): DbProject {
+  async createProject(workspaceId: string, input: { name: string; url: string; niche?: string }): Promise<DbProject> {
     const project: DbProject = {
       id: `prj_${crypto.randomBytes(6).toString('hex')}`,
       workspaceId,
@@ -107,16 +133,16 @@ export class TenantRepository {
     return project;
   }
 
-  getProject(workspaceId: string, projectId: string): DbProject | undefined {
+  async getProject(workspaceId: string, projectId: string): Promise<DbProject | undefined> {
     return this.projects.find((p) => p.workspaceId === workspaceId && p.id === projectId);
   }
 
-  listCampaigns(workspaceId: string): DbCampaign[] {
+  async listCampaigns(workspaceId: string): Promise<DbCampaign[]> {
     return this.campaigns.filter((c) => c.workspaceId === workspaceId);
   }
 
-  createCampaign(workspaceId: string, input: { projectId: string; goal: string }): DbCampaign {
-    if (!this.getProject(workspaceId, input.projectId)) {
+  async createCampaign(workspaceId: string, input: { projectId: string; goal: string }): Promise<DbCampaign> {
+    if (!(await this.getProject(workspaceId, input.projectId))) {
       throw new Error('Project not found in this workspace.');
     }
     const cmp: DbCampaign = {
@@ -131,11 +157,11 @@ export class TenantRepository {
     return cmp;
   }
 
-  listApprovals(workspaceId: string): DbApproval[] {
+  async listApprovals(workspaceId: string): Promise<DbApproval[]> {
     return this.approvals.filter((a) => a.workspaceId === workspaceId);
   }
 
-  createApproval(workspaceId: string, input: Omit<DbApproval, 'id' | 'workspaceId' | 'updatedAt' | 'status'>): DbApproval {
+  async createApproval(workspaceId: string, input: Omit<DbApproval, 'id' | 'workspaceId' | 'updatedAt' | 'status'>): Promise<DbApproval> {
     const row: DbApproval = {
       id: `apr_${crypto.randomBytes(6).toString('hex')}`,
       workspaceId,
@@ -147,7 +173,7 @@ export class TenantRepository {
     return row;
   }
 
-  decideApproval(workspaceId: string, approvalId: string, status: 'approved' | 'rejected', decidedBy: string, note?: string): DbApproval | undefined {
+  async decideApproval(workspaceId: string, approvalId: string, status: 'approved' | 'rejected', decidedBy: string, note?: string): Promise<DbApproval | undefined> {
     const row = this.approvals.find((a) => a.workspaceId === workspaceId && a.id === approvalId);
     if (!row) return undefined;
     row.status = status;
@@ -157,7 +183,7 @@ export class TenantRepository {
     return row;
   }
 
-  setEncryptedSecret(workspaceId: string, provider: string, plaintext: string, masterKey: string): { provider: string; redactedHint: string; updatedAt: string } {
+  async setEncryptedSecret(workspaceId: string, provider: string, plaintext: string, masterKey: string): Promise<DbIntegrationMeta> {
     const encryptedValue = encryptSecret(plaintext, masterKey);
     const redactedHint = redactSecret(plaintext);
     const updatedAt = new Date().toISOString();
@@ -172,25 +198,25 @@ export class TenantRepository {
     return { provider, redactedHint, updatedAt };
   }
 
-  getDecryptedSecret(workspaceId: string, provider: string, masterKey: string): string | null {
+  async getDecryptedSecret(workspaceId: string, provider: string, masterKey: string): Promise<string | null> {
     const row = this.secrets.find((s) => s.workspaceId === workspaceId && s.provider === provider);
     if (!row) return null;
     return decryptSecret(row.encryptedValue, masterKey);
   }
 
-  listIntegrations(workspaceId: string): Array<{ provider: string; redactedHint: string; updatedAt: string }> {
+  async listIntegrations(workspaceId: string): Promise<DbIntegrationMeta[]> {
     return this.secrets
       .filter((s) => s.workspaceId === workspaceId)
       .map((s) => ({ provider: s.provider, redactedHint: s.redactedHint, updatedAt: s.updatedAt }));
   }
 
-  deleteSecret(workspaceId: string, provider: string): boolean {
+  async deleteSecret(workspaceId: string, provider: string): Promise<boolean> {
     const before = this.secrets.length;
     this.secrets = this.secrets.filter((s) => !(s.workspaceId === workspaceId && s.provider === provider));
     return this.secrets.length < before;
   }
 
-  appendEvent(workspaceId: string, runId: string, type: string, message: string): DbWorkflowEvent {
+  async appendEvent(workspaceId: string, runId: string, type: string, message: string): Promise<DbWorkflowEvent> {
     const ev: DbWorkflowEvent = {
       id: `wev_${crypto.randomBytes(6).toString('hex')}`,
       workspaceId,
@@ -204,7 +230,11 @@ export class TenantRepository {
     return ev;
   }
 
-  listEvents(workspaceId: string): DbWorkflowEvent[] {
+  async listEvents(workspaceId: string): Promise<DbWorkflowEvent[]> {
     return this.events.filter((e) => e.workspaceId === workspaceId);
+  }
+
+  async ping(): Promise<boolean> {
+    return true;
   }
 }

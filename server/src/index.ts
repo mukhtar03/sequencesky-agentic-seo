@@ -1,6 +1,7 @@
 import http from 'node:http';
 import crypto from 'node:crypto';
-import { TenantRepository } from './db/repository';
+import { TenantRepository, type IRepository } from './db/repository';
+import { PgTenantRepository } from './db/pgRepository';
 import { createCsrfToken, hashPassword, signSessionToken, verifyPassword, verifySessionToken, verifyWebhookSignature } from './security/auth';
 import { validateSafePublicUrl } from './security/ssrf';
 import { routeModelCall, type ProviderId } from './services/modelRouter';
@@ -9,7 +10,8 @@ export interface ServerConfig {
   sessionSecret: string;
   encryptionKey: string;
   webhookSecret: string;
-  allowedOrigin: string;
+  allowedOrigins: string[];
+  databaseUrl?: string;
 }
 
 function readJson(req: http.IncomingMessage): Promise<{ raw: string; body: Record<string, unknown> }> {
@@ -38,6 +40,11 @@ function readJson(req: http.IncomingMessage): Promise<{ raw: string; body: Recor
   });
 }
 
+function resolveCorsOrigin(reqOrigin: string | undefined, allowed: string[]): string {
+  if (reqOrigin && allowed.includes(reqOrigin)) return reqOrigin;
+  return allowed[0] || 'https://mukhtar03.github.io';
+}
+
 function sendJson(res: http.ServerResponse, status: number, payload: unknown, origin: string): void {
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
@@ -45,24 +52,31 @@ function sendJson(res: http.ServerResponse, status: number, payload: unknown, or
     'Access-Control-Allow-Credentials': 'true',
     'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-CSRF-Token, Idempotency-Key',
     'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
+    'Vary': 'Origin',
     'X-Content-Type-Options': 'nosniff',
   });
   res.end(JSON.stringify(payload));
 }
 
 export function createSequenceSkyServer(customConfig?: Partial<ServerConfig>) {
+  const rawOrigins = process.env.ALLOWED_ORIGINS || 'https://mukhtar03.github.io,https://sequencesky.com';
+  const databaseUrl = customConfig?.databaseUrl ?? process.env.DATABASE_URL;
   const config: ServerConfig = {
     sessionSecret: customConfig?.sessionSecret || process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex'),
     encryptionKey: customConfig?.encryptionKey || process.env.ENCRYPTION_KEY || crypto.randomBytes(32).toString('hex'),
     webhookSecret: customConfig?.webhookSecret || process.env.WEBHOOK_SECRET || crypto.randomBytes(24).toString('hex'),
-    allowedOrigin: customConfig?.allowedOrigin || process.env.ALLOWED_ORIGINS || 'https://mukhtar03.github.io',
+    allowedOrigins: customConfig?.allowedOrigins ?? rawOrigins.split(',').map((s) => s.trim()).filter(Boolean),
+    databaseUrl,
   };
-  const repo = new TenantRepository();
+
+  const repo: IRepository = databaseUrl
+    ? new PgTenantRepository(databaseUrl)
+    : new TenantRepository();
   const idempotencyCache = new Map<string, unknown>();
 
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
-    const origin = config.allowedOrigin;
+    const origin = resolveCorsOrigin(req.headers.origin, config.allowedOrigins);
 
     if (req.method === 'OPTIONS') {
       sendJson(res, 204, {}, origin);
@@ -70,9 +84,21 @@ export function createSequenceSkyServer(customConfig?: Partial<ServerConfig>) {
     }
 
     try {
-      // Public health & readiness
+      // Public health & readiness (truthfully reports Postgres vs memory!)
       if (req.method === 'GET' && url.pathname === '/api/health') {
-        sendJson(res, 200, { status: 'ok', service: 'sequencesky-api', timestamp: new Date().toISOString() }, origin);
+        const dbOk = repo.ping ? await repo.ping() : true;
+        sendJson(
+          res,
+          dbOk ? 200 : 503,
+          {
+            status: dbOk ? 'ok' : 'degraded',
+            service: 'sequencesky-api',
+            database: repo.kind,
+            persistent: repo.kind === 'postgres',
+            timestamp: new Date().toISOString(),
+          },
+          origin,
+        );
         return;
       }
 
@@ -97,7 +123,7 @@ export function createSequenceSkyServer(customConfig?: Partial<ServerConfig>) {
           sendJson(res, 400, { error: 'Valid email and password (min 8 chars) required.' }, origin);
           return;
         }
-        const user = repo.createUser({ email, passwordHash: hashPassword(password) });
+        const user = await repo.createUser({ email, passwordHash: hashPassword(password) });
         const token = signSessionToken({ userId: user.id, workspaceId: user.workspaceId, role: user.role }, config.sessionSecret);
         sendJson(res, 201, { token, csrfToken: createCsrfToken(), user: { id: user.id, email: user.email, workspaceId: user.workspaceId, role: user.role } }, origin);
         return;
@@ -105,7 +131,7 @@ export function createSequenceSkyServer(customConfig?: Partial<ServerConfig>) {
 
       if (req.method === 'POST' && url.pathname === '/api/auth/login') {
         const { body } = await readJson(req);
-        const user = repo.getUserByEmail(String(body.email || ''));
+        const user = await repo.getUserByEmail(String(body.email || ''));
         if (!user || !verifyPassword(String(body.password || ''), user.passwordHash)) {
           sendJson(res, 401, { error: 'Invalid email or password.' }, origin);
           return;
@@ -126,7 +152,7 @@ export function createSequenceSkyServer(customConfig?: Partial<ServerConfig>) {
 
       // Projects (strictly tenant-scoped)
       if (url.pathname === '/api/projects' && req.method === 'GET') {
-        sendJson(res, 200, { projects: repo.listProjects(claims.workspaceId) }, origin);
+        sendJson(res, 200, { projects: await repo.listProjects(claims.workspaceId) }, origin);
         return;
       }
       if (url.pathname === '/api/projects' && req.method === 'POST') {
@@ -136,7 +162,7 @@ export function createSequenceSkyServer(customConfig?: Partial<ServerConfig>) {
           sendJson(res, 400, { error: safe.reason, code: 'SSRF_BLOCKED' }, origin);
           return;
         }
-        const project = repo.createProject(claims.workspaceId, {
+        const project = await repo.createProject(claims.workspaceId, {
           name: String(body.name || safe.url.origin),
           url: safe.url.toString(),
           niche: String(body.niche || ''),
@@ -153,29 +179,29 @@ export function createSequenceSkyServer(customConfig?: Partial<ServerConfig>) {
           return;
         }
         const { body } = await readJson(req);
-        const campaign = repo.createCampaign(claims.workspaceId, {
+        const campaign = await repo.createCampaign(claims.workspaceId, {
           projectId: String(body.projectId || ''),
           goal: String(body.goal || ''),
         });
         const payload = { campaign };
         if (idemKey) idempotencyCache.set(`${claims.workspaceId}:${idemKey}`, payload);
-        repo.appendEvent(claims.workspaceId, campaign.id, 'queued', `Campaign created for goal: ${campaign.goal}`);
+        await repo.appendEvent(claims.workspaceId, campaign.id, 'queued', `Campaign created for goal: ${campaign.goal}`);
         sendJson(res, 201, payload, origin);
         return;
       }
       if (url.pathname === '/api/campaigns' && req.method === 'GET') {
-        sendJson(res, 200, { campaigns: repo.listCampaigns(claims.workspaceId) }, origin);
+        sendJson(res, 200, { campaigns: await repo.listCampaigns(claims.workspaceId) }, origin);
         return;
       }
 
       // Approvals
       if (url.pathname === '/api/approvals' && req.method === 'GET') {
-        sendJson(res, 200, { approvals: repo.listApprovals(claims.workspaceId) }, origin);
+        sendJson(res, 200, { approvals: await repo.listApprovals(claims.workspaceId) }, origin);
         return;
       }
       if (url.pathname === '/api/approvals' && req.method === 'POST') {
         const { body } = await readJson(req);
-        const row = repo.createApproval(claims.workspaceId, {
+        const row = await repo.createApproval(claims.workspaceId, {
           projectId: String(body.projectId || ''),
           title: String(body.title || ''),
           actionType: String(body.actionType || 'external_write'),
@@ -188,7 +214,7 @@ export function createSequenceSkyServer(customConfig?: Partial<ServerConfig>) {
       if (decideMatch && req.method === 'POST') {
         const { body } = await readJson(req);
         const decision = body.status === 'approved' ? 'approved' : 'rejected';
-        const updated = repo.decideApproval(claims.workspaceId, decideMatch[1], decision, claims.userId, String(body.note || ''));
+        const updated = await repo.decideApproval(claims.workspaceId, decideMatch[1], decision, claims.userId, String(body.note || ''));
         if (!updated) {
           sendJson(res, 404, { error: 'Approval not found in workspace.' }, origin);
           return;
@@ -199,7 +225,7 @@ export function createSequenceSkyServer(customConfig?: Partial<ServerConfig>) {
 
       // Integrations (AES-256-GCM encrypted secrets, never echoed in plaintext!)
       if (url.pathname === '/api/integrations' && req.method === 'GET') {
-        sendJson(res, 200, { integrations: repo.listIntegrations(claims.workspaceId) }, origin);
+        sendJson(res, 200, { integrations: await repo.listIntegrations(claims.workspaceId) }, origin);
         return;
       }
       if (url.pathname === '/api/integrations' && req.method === 'POST') {
@@ -210,13 +236,13 @@ export function createSequenceSkyServer(customConfig?: Partial<ServerConfig>) {
           sendJson(res, 400, { error: 'provider and apiKey are required.' }, origin);
           return;
         }
-        const saved = repo.setEncryptedSecret(claims.workspaceId, provider, secret, config.encryptionKey);
+        const saved = await repo.setEncryptedSecret(claims.workspaceId, provider, secret, config.encryptionKey);
         sendJson(res, 201, { integration: saved }, origin);
         return;
       }
       const delMatch = url.pathname.match(/^\/api\/integrations\/([^/]+)$/);
       if (delMatch && req.method === 'DELETE') {
-        const removed = repo.deleteSecret(claims.workspaceId, decodeURIComponent(delMatch[1]));
+        const removed = await repo.deleteSecret(claims.workspaceId, decodeURIComponent(delMatch[1]));
         sendJson(res, 200, { removed }, origin);
         return;
       }
@@ -225,7 +251,7 @@ export function createSequenceSkyServer(customConfig?: Partial<ServerConfig>) {
       if (url.pathname === '/api/agents/plan' && req.method === 'POST') {
         const { body } = await readJson(req);
         const provider = String(body.provider || 'openai') as ProviderId;
-        const apiKey = repo.getDecryptedSecret(claims.workspaceId, provider, config.encryptionKey);
+        const apiKey = await repo.getDecryptedSecret(claims.workspaceId, provider, config.encryptionKey);
         if (!apiKey) {
           sendJson(res, 424, { error: `Provider "${provider}" is not connected.`, status: 'NEEDS_CONNECTION' }, origin);
           return;
@@ -235,15 +261,20 @@ export function createSequenceSkyServer(customConfig?: Partial<ServerConfig>) {
         return;
       }
 
-      // Persisted events & SSE stream
+      // Persisted events
       if (url.pathname === '/api/events' && req.method === 'GET') {
-        sendJson(res, 200, { events: repo.listEvents(claims.workspaceId) }, origin);
+        sendJson(res, 200, { events: await repo.listEvents(claims.workspaceId) }, origin);
         return;
       }
 
-      // Reports placeholder tied to tenant events
+      // Reports summary
       if (url.pathname === '/api/reports' && req.method === 'GET') {
-        sendJson(res, 200, { projects: repo.listProjects(claims.workspaceId).length, campaigns: repo.listCampaigns(claims.workspaceId).length, approvals: repo.listApprovals(claims.workspaceId).length }, origin);
+        const [projects, campaigns, approvals] = await Promise.all([
+          repo.listProjects(claims.workspaceId),
+          repo.listCampaigns(claims.workspaceId),
+          repo.listApprovals(claims.workspaceId),
+        ]);
+        sendJson(res, 200, { projects: projects.length, campaigns: campaigns.length, approvals: approvals.length }, origin);
         return;
       }
 
@@ -253,14 +284,23 @@ export function createSequenceSkyServer(customConfig?: Partial<ServerConfig>) {
     }
   });
 
+  server.on('close', () => {
+    void repo.close?.();
+  });
+
   return { server, repo, config };
 }
 
-// Direct CLI entrypoint
-if (import.meta.url === `file://${process.argv[1]}`) {
+// Start server when invoked directly (supports bundled dist-server/index.mjs or tsx/node)
+const isMain =
+  typeof process !== 'undefined' &&
+  process.argv[1] &&
+  (process.argv[1].endsWith('index.ts') || process.argv[1].endsWith('index.mjs') || process.argv[1].endsWith('index.js'));
+
+if (isMain) {
   const port = Number(process.env.PORT || 8787);
-  const { server } = createSequenceSkyServer();
-  server.listen(port, () => {
-    console.log(`SequenceSky API listening on http://localhost:${port}`);
+  const { server, repo } = createSequenceSkyServer();
+  server.listen(port, '0.0.0.0', () => {
+    console.log(`SequenceSky API listening on :${port} (database=${repo.kind})`);
   });
 }

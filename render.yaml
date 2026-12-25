@@ -1,0 +1,24 @@
+# Render Blueprint for SequenceSky Backend API (Free Tier)
+# Connect this repo in Render -> New -> Blueprint -> paste Supabase DATABASE_URL.
+services:
+  - type: web
+    name: sequencesky-api
+    runtime: node
+    plan: free
+    region: singapore
+    buildCommand: npm ci && npm run build:server
+    startCommand: npm run start:server
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: ALLOWED_ORIGINS
+        value: https://mukhtar03.github.io,https://sequencesky.com
+      - key: DATABASE_URL
+        sync: false
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: ENCRYPTION_KEY
+        generateValue: true
+      - key: WEBHOOK_SECRET
+        generateValue: true
