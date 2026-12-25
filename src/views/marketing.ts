@@ -1,4 +1,5 @@
 import { DEPARTMENTS, INTEGRATIONS_CATALOG } from '../data/catalog';
+import { PROPOSED_PLANS } from '../data/plans';
 import { escapeHtml } from '../core/utils';
 import {
   mountIntelligenceCore,
@@ -42,13 +43,16 @@ function headerHtml(activePage: string): string {
             .join('')}
         </div>
         <div class="mkt-actions">
-          <a class="btn btn-ghost btn-sm" href="#/contact">Early access</a>
+          <a class="btn btn-ghost btn-sm" href="#/signin" id="nav-signin-btn">Sign in</a>
+          <a class="btn btn-secondary btn-sm" href="#/signup" id="nav-signup-btn">Create account</a>
           <a class="btn btn-primary btn-sm" href="#/app/overview" id="launch-workspace-nav">Open workspace ↗</a>
         </div>
         <button type="button" class="mkt-mobile-toggle" id="mkt-mobile-toggle" aria-expanded="false" aria-controls="mkt-mobile-menu" aria-label="Toggle navigation menu">☰</button>
       </nav>
       <div class="mkt-mobile-menu" id="mkt-mobile-menu">
         ${MARKETING_NAV.map((n) => `<a href="${n.href}">${escapeHtml(n.label)}</a>`).join('')}
+        <a class="btn btn-ghost btn-sm" href="#/signin">Sign in</a>
+        <a class="btn btn-secondary btn-sm" href="#/signup">Create account</a>
         <a class="btn btn-primary btn-sm" href="#/app/overview">Open workspace ↗</a>
       </div>
     </header>
@@ -388,39 +392,30 @@ function securityPageHtml(): string {
 function pricingPageHtml(): string {
   return `
     <div class="mkt-subhero mkt-container">
-      <div class="section-label">Pricing</div>
-      <h1>Early Access — Free Browser-First Beta.</h1>
-      <p>We do not invent fake paid tiers or unverified quotas. During early access, the browser-first SequenceSky workspace runs locally on your device at zero cost.</p>
+      <div class="section-label">Pricing (Proposed Plans)</div>
+      <h1>Simple plans for Solo, Agency & Enterprise teams.</h1>
+      <p>Proposed pricing values are shown below and centrally configured for backend entitlements. Payment processing is <strong>not connected yet</strong> — no credit card is collected during beta.</p>
     </div>
-    <section class="mkt-section mkt-container" style="padding-top:48px">
-      <div class="two-col">
-        <div class="feature-card">
-          <span class="badge badge-live">Available Now</span>
-          <h3 style="font-size:26px;margin-top:14px">Browser-First Beta — \$0</h3>
-          <p>Runs locally in your browser. Zero credit card, zero mandatory paid infrastructure.</p>
-          <ul style="padding-left:18px;color:var(--text-soft);font-size:13px;line-height:1.8;margin-top:14px">
-            <li>Bounded same-origin browser site audit + Web Worker parsing</li>
-            <li>Paste / upload HTML inspection for CORS-protected pages</li>
-            <li>Google Search Console CSV local import</li>
-            <li>Evidence-backed findings, action plan, and approval queue</li>
-            <li>JSON, CSV, and standalone HTML report exports</li>
-            <li>Department 8 guest-post brief, publisher, draft, and order tracker</li>
-          </ul>
-          <div style="margin-top:20px">
-            <a class="btn btn-primary" href="#/app/overview">Open beta workspace ↗</a>
-          </div>
-        </div>
-        <div class="feature-card">
-          <span class="badge">Future Backend Phase</span>
-          <h3 style="font-size:26px;margin-top:14px">Managed / BYOK Cloud — TBA</h3>
-          <p>Paid tiers will only be published after actual server hosting, worker compute, and security costs are measured.</p>
-          <ul style="padding-left:18px;color:var(--muted);font-size:13px;line-height:1.8;margin-top:14px">
-            <li>Optional AI provider BYOK — billed directly by your provider</li>
-            <li>Optional server-side crawler for CORS-restricted sites</li>
-            <li>OAuth connectors (Search Console, GA4, WordPress, GitHub)</li>
-            <li>Shared agency team workspaces with RLS isolation</li>
-          </ul>
-        </div>
+    <section class="mkt-section mkt-container" style="padding-top:36px">
+      <div class="auth-alert auth-alert-warn" role="status" style="margin-bottom:22px">
+        <strong>Billing coming soon / unavailable:</strong> These are proposed plan values. There is no fake checkout or simulated payment flow.
+      </div>
+      <div class="pricing-grid">
+        ${PROPOSED_PLANS.map(
+          (p) => `
+          <div class="feature-card pricing-card ${p.id === 'agency' ? 'pricing-card-active' : ''}">
+            <div style="display:flex;justify-content:space-between;align-items:center">
+              <span class="badge ${p.id === 'starter' ? 'badge-live' : ''}">${p.id === 'starter' ? 'Beta Available' : 'Proposed'}</span>
+            </div>
+            <h3 style="margin:6px 0 0">${escapeHtml(p.name)}</h3>
+            <div class="price-tag">$${p.monthlyPriceUsd}<span>/mo</span></div>
+            <p style="font-size:13px;min-height:38px">${escapeHtml(p.tagline)}</p>
+            <ul style="padding-left:18px;color:var(--text-soft);font-size:13px;line-height:1.75;margin:0 0 14px">
+              ${p.highlights.map((h) => `<li>${escapeHtml(h)}</li>`).join('')}
+            </ul>
+            <a class="btn ${p.id === 'starter' ? 'btn-primary' : 'btn-secondary'} btn-sm" href="#/signup" style="margin-top:auto">${p.id === 'starter' ? 'Create free account' : 'Create account (billing TBA)'}</a>
+          </div>`,
+        ).join('')}
       </div>
     </section>
   `;

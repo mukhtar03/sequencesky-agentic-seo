@@ -1,8 +1,10 @@
 export type RouteInfo = {
-  area: 'marketing' | 'app';
+  area: 'marketing' | 'auth' | 'app';
   page: string;
   raw: string;
 };
+
+const AUTH_PAGES = new Set(['signin', 'signup', 'forgot-password', 'reset-password', 'verify-email']);
 
 export function parseRoute(hash: string = window.location.hash): RouteInfo {
   const cleaned = hash.replace(/^#/, '');
@@ -10,14 +12,22 @@ export function parseRoute(hash: string = window.location.hash): RouteInfo {
     return { area: 'marketing', page: 'home', raw: '/' };
   }
   if (!cleaned.startsWith('/')) {
-    // Anchor link inside home page (e.g. #platform)
     return { area: 'marketing', page: 'home', raw: `/${cleaned}` };
   }
-  const parts = cleaned.split('?')[0].split('/').filter(Boolean);
+  // Support Supabase recovery hash fragments like #/reset-password#access_token=...
+  const primary = cleaned.split('#')[0];
+  const parts = primary.split('?')[0].split('/').filter(Boolean);
   if (parts[0] === 'app') {
     return {
       area: 'app',
       page: parts[1] || 'overview',
+      raw: cleaned,
+    };
+  }
+  if (AUTH_PAGES.has(parts[0])) {
+    return {
+      area: 'auth',
+      page: parts[0],
       raw: cleaned,
     };
   }

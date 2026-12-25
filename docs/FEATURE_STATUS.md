@@ -18,7 +18,15 @@ Statuses follow the strict honesty policy:
 | Central Orchestrator & Policy Gate | `LOCAL` | `src/agents/orchestrator/workflowEngine.ts` | `tests/orchestrator.test.ts` |
 | One-Prompt Campaigns & Auto-Brief | `LOCAL` | `src/views/app/campaigns.ts` | `tests/orchestrator.test.ts` |
 | Tools Registry (72 concrete modules) | `LOCAL` | `src/tools/registry.ts` | `tests/tools.test.ts` |
-| Deployable Backend API + Security | `LOCAL` | `server/src/index.ts` | `server/tests/server.test.ts` |
+| Deployable Cloudflare Worker API (Tasks 1–5) | `LOCAL` | `worker/src/index.ts` | `worker/tests/worker.test.ts` |
+| Supabase Multi-Tenant Schema & RLS (22 tables) | `NEEDS_CONNECTION` | `supabase/migrations/001_multitenant_os.sql` | Apply in Supabase SQL Editor |
+| Supabase Auth Screens & Session Guard | `LOCAL` | `src/auth/`, `src/views/auth.ts` | `tests/e2e/verify_app.py` |
+| Multi-Tenant Workspaces (Individual/Agency/Corp) | `LOCAL` | `src/views/app/teamWorkspace.ts` | `worker/tests/worker.test.ts` |
+| Customer Command Center & 15-Item Nav | `LOCAL` | `src/views/app/dashboard.ts`, `shell.ts` | `tests/e2e/verify_app.py` |
+| Version-Bound One-Click Approval System | `LOCAL` | `src/views/app/approvals.ts` | `worker/tests/worker.test.ts` |
+| Reports Library & Guest-Post / PR Records | `LOCAL` | `src/views/app/reports.ts`, `records.ts` | `tests/e2e/verify_app.py` |
+| Proposed Pricing ($0/$19/$49/$99) & Billing UI | `NEEDS_CONNECTION` | `src/data/plans.ts`, `billing.ts` | Payments coming soon (no fake checkout) |
+| Deployable Backend API (Node fallback) | `LOCAL` | `server/src/index.ts` | `server/tests/server.test.ts` |
 
 ## All Eight Specialist Agents
 

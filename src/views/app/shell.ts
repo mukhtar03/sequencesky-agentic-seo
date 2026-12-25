@@ -1,6 +1,15 @@
 import { getActiveProject, getState, setActiveProject, subscribe } from '../../core/store';
 import { escapeHtml } from '../../core/utils';
 import { openModal } from '../../core/toast';
+import { isBackendConfigured } from '../../api/client';
+import {
+  getSessionState,
+  isAuthenticated,
+  signOut,
+  subscribeSession,
+  switchWorkspace,
+} from '../../auth/session';
+import { renderDashboard } from './dashboard';
 import { renderCommandHome } from './commandHome';
 import { renderProjects } from './projects';
 import { renderAudit } from './audit';
@@ -16,40 +25,52 @@ import { renderPerformance } from './performance';
 import { renderIntegrations } from './integrations';
 import { renderUsage } from './usage';
 import { renderSettings } from './settings';
-import { isBackendConfigured } from '../../api/client';
+import { renderApprovals } from './approvals';
+import { renderReports } from './reports';
+import { renderDigitalPr, renderGuestPosts } from './records';
+import { renderTeamWorkspace } from './teamWorkspace';
+import { renderBilling } from './billing';
 
 interface NavItem {
   page: string;
   label: string;
   glyph: string;
-  group: 'Command' | 'Growth' | 'System';
+  group: 'Workspace' | 'Growth & Authority' | 'System';
+  hideForClientPortal?: boolean;
 }
 
 const APP_NAV: NavItem[] = [
-  { page: 'overview', label: 'Overview', glyph: '◈', group: 'Command' },
-  { page: 'campaigns', label: 'Campaigns', glyph: '⇄', group: 'Command' },
-  { page: 'tasks', label: 'Activity & Approvals', glyph: '✓', group: 'Command' },
-  { page: 'audit', label: 'Site & Audits', glyph: '⌘', group: 'Growth' },
-  { page: 'search', label: 'Search Growth', glyph: '⌁', group: 'Growth' },
-  { page: 'content', label: 'Content Studio', glyph: '✳', group: 'Growth' },
-  { page: 'marketplace', label: 'Authority & PR', glyph: '◎', group: 'Growth' },
-  { page: 'ai-search', label: 'AI Search', glyph: '◉', group: 'Growth' },
-  { page: 'performance', label: 'Performance', glyph: '↗', group: 'Growth' },
-  { page: 'tools', label: 'Tools', glyph: '⛭', group: 'System' },
-  { page: 'agents', label: 'Workforce', glyph: '◫', group: 'System' },
-  { page: 'integrations', label: 'Connections', glyph: '⊕', group: 'System' },
-  { page: 'projects', label: 'Projects & Scope', glyph: '⌕', group: 'System' },
-  { page: 'usage', label: 'Usage & Limits', glyph: '◐', group: 'System' },
+  { page: 'overview', label: 'Overview', glyph: '◈', group: 'Workspace' },
+  { page: 'command', label: 'Command / New Task', glyph: '✦', group: 'Workspace' },
+  { page: 'websites', label: 'Websites', glyph: '⌘', group: 'Workspace' },
+  { page: 'projects', label: 'Projects', glyph: '⌕', group: 'Workspace' },
+  { page: 'agents', label: 'Agents / Workforce', glyph: '◫', group: 'Workspace' },
+  { page: 'campaigns', label: 'Campaigns', glyph: '⇄', group: 'Growth & Authority' },
+  { page: 'guest-posts', label: 'Guest Posts', glyph: '◎', group: 'Growth & Authority' },
+  { page: 'digital-pr', label: 'Digital PR', glyph: '◉', group: 'Growth & Authority' },
+  { page: 'approvals', label: 'Approvals', glyph: '✓', group: 'Growth & Authority' },
+  { page: 'reports', label: 'Reports', glyph: '◧', group: 'Growth & Authority' },
+  { page: 'tasks', label: 'Activity / Notifications', glyph: '◷', group: 'System' },
+  { page: 'integrations', label: 'Integrations', glyph: '⊕', group: 'System', hideForClientPortal: true },
+  { page: 'team', label: 'Team / Workspace', glyph: '◳', group: 'System' },
+  { page: 'billing', label: 'Billing / Usage', glyph: '◐', group: 'System', hideForClientPortal: true },
   { page: 'settings', label: 'Settings', glyph: '⛨', group: 'System' },
 ];
 
 type ViewRenderer = (container: HTMLElement) => void | (() => void);
 
 const VIEW_RENDERERS: Record<string, ViewRenderer> = {
-  overview: renderCommandHome,
-  campaigns: renderCampaigns,
-  projects: renderProjects,
+  overview: renderDashboard,
+  command: renderCommandHome,
+  websites: renderAudit,
   audit: renderAudit,
+  projects: renderProjects,
+  agents: renderWorkforce,
+  campaigns: renderCampaigns,
+  'guest-posts': renderGuestPosts,
+  'digital-pr': renderDigitalPr,
+  approvals: renderApprovals,
+  reports: renderReports,
   tasks: renderTasks,
   search: renderSearch,
   content: renderContent,
@@ -57,8 +78,9 @@ const VIEW_RENDERERS: Record<string, ViewRenderer> = {
   'ai-search': renderAiSearch,
   performance: renderPerformance,
   tools: renderTools,
-  agents: renderWorkforce,
   integrations: renderIntegrations,
+  team: renderTeamWorkspace,
+  billing: renderBilling,
   usage: renderUsage,
   settings: renderSettings,
 };
@@ -66,10 +88,10 @@ const VIEW_RENDERERS: Record<string, ViewRenderer> = {
 function openGlobalCommandPalette(): void {
   openModal({
     title: 'Quick command (⌘K / /)',
-    subtitle: 'Jump anywhere or start a workflow directly.',
+    subtitle: 'Jump to any workspace screen or start an autonomous task.',
     bodyHtml: `
       <div class="list-stack">
-        ${APP_NAV.map((n) => `<a class="list-item" href="#/app/${n.page}" data-cmd-jump style="padding:10px 12px"><span style="display:flex;gap:10px;align-items:center"><span>${n.glyph}</span><strong>${escapeHtml(n.label)}</strong></span><span style="color:var(--muted);font-size:11px">#/app/${n.page}</span></a>`).join('')}
+        ${APP_NAV.map((n) => `<a class="list-item" href="#/app/${n.page}" data-cmd-jump style="padding:10px 12px;display:flex;justify-content:space-between"><span>${n.glyph} <strong>${escapeHtml(n.label)}</strong></span><span style="color:var(--muted);font-size:11px">#/app/${n.page}</span></a>`).join('')}
       </div>
     `,
     onMount: (body, close) => {
@@ -86,10 +108,18 @@ export function renderAppShell(root: HTMLElement, page: string): () => void {
     if (viewCleanup) { viewCleanup(); viewCleanup = null; }
     const state = getState();
     const active = getActiveProject();
-    const pendingCount = active
+    const sess = getSessionState();
+    const signedIn = isAuthenticated();
+    const me = sess.me;
+    const isClientPortal = me ? ['client_viewer', 'client_approver'].includes(me.role) : false;
+
+    const localPendingCount = active
       ? state.actions.filter((a) => a.projectId === active.id && (a.status === 'awaiting_approval' || a.status === 'draft')).length
       : state.actions.filter((a) => a.status === 'awaiting_approval' || a.status === 'draft').length;
-    const groups: Array<NavItem['group']> = ['Command', 'Growth', 'System'];
+    const unreadNotifs = me?.unreadNotifications ?? 0;
+
+    const visibleNav = APP_NAV.filter((n) => !(isClientPortal && n.hideForClientPortal));
+    const groups: Array<NavItem['group']> = ['Workspace', 'Growth & Authority', 'System'];
     const backendLive = isBackendConfigured();
 
     root.innerHTML = `
@@ -102,7 +132,7 @@ export function renderAppShell(root: HTMLElement, page: string): () => void {
               <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><b></b></span>
               <span>sequence<span class="brand-light">sky</span></span>
             </a>
-            <span class="badge badge-accent">OS</span>
+            <span class="badge badge-accent">${signedIn ? escapeHtml(me!.activeWorkspace.type.slice(0, 4).toUpperCase()) : 'OS'}</span>
           </div>
 
           ${groups
@@ -111,12 +141,14 @@ export function renderAppShell(root: HTMLElement, page: string): () => void {
             <div>
               <div class="app-nav-group-label">${group}</div>
               <nav class="app-nav">
-                ${APP_NAV.filter((n) => n.group === group)
+                ${visibleNav
+                  .filter((n) => n.group === group)
                   .map(
                     (n) => `
                   <a href="#/app/${n.page}" class="${safePage === n.page ? 'active' : ''}">
                     <span class="nav-left"><span class="nav-glyph" aria-hidden="true">${n.glyph}</span><span>${escapeHtml(n.label)}</span></span>
-                    ${n.page === 'tasks' && pendingCount > 0 ? `<span class="app-nav-count">${pendingCount}</span>` : ''}
+                    ${n.page === 'approvals' && localPendingCount > 0 && !signedIn ? `<span class="app-nav-count">${localPendingCount}</span>` : ''}
+                    ${n.page === 'tasks' && unreadNotifs > 0 ? `<span class="app-nav-count">${unreadNotifs}</span>` : ''}
                   </a>
                 `,
                   )
@@ -128,7 +160,7 @@ export function renderAppShell(root: HTMLElement, page: string): () => void {
             .join('')}
 
           <div class="app-sidebar-foot">
-            <span>${backendLive ? 'API configured' : 'Local browser-first mode'}</span>
+            <span>${signedIn ? `Signed in · ${escapeHtml(me!.role)}` : backendLive ? 'API configured' : 'Local browser-first mode'}</span>
             <a href="#/" style="color:var(--cyan)">← Back to public site</a>
           </div>
         </aside>
@@ -137,25 +169,41 @@ export function renderAppShell(root: HTMLElement, page: string): () => void {
           <header class="app-topbar">
             <div class="app-topbar-left">
               <button type="button" class="app-sidebar-toggle" id="sidebar-toggle" aria-label="Open workspace menu">☰</button>
-              <label class="sr-only" for="top-project-switcher">Active website project</label>
-              <select class="project-switcher" id="top-project-switcher">
-                ${
-                  state.projects.length === 0
-                    ? '<option value="">No project selected</option>'
-                    : state.projects.map((p) => `<option value="${escapeHtml(p.id)}" ${active?.id === p.id ? 'selected' : ''}>${escapeHtml(p.name)}</option>`).join('')
-                }
-              </select>
-              ${active?.isDemo ? '<span class="badge badge-demo">DEMO</span>' : ''}
+              ${
+                signedIn && me
+                  ? `<label class="sr-only" for="top-workspace-switcher">Active workspace</label>
+                     <select class="project-switcher" id="top-workspace-switcher" title="Switch workspace">
+                       ${me.workspaces.map((w) => `<option value="${escapeHtml(w.id)}" ${w.id === me.activeWorkspace.id ? 'selected' : ''}>${escapeHtml(w.name)} (${escapeHtml(w.type)})</option>`).join('')}
+                     </select>`
+                  : `<label class="sr-only" for="top-project-switcher">Active website project</label>
+                     <select class="project-switcher" id="top-project-switcher">
+                       ${
+                         state.projects.length === 0
+                           ? '<option value="">No project selected</option>'
+                           : state.projects.map((p) => `<option value="${escapeHtml(p.id)}" ${active?.id === p.id ? 'selected' : ''}>${escapeHtml(p.name)}</option>`).join('')
+                       }
+                     </select>`
+              }
+              ${!signedIn && active?.isDemo ? '<span class="badge badge-demo">DEMO</span>' : ''}
             </div>
             <div class="app-topbar-right">
-              <button type="button" class="btn btn-ghost btn-sm" id="global-cmd-btn" title="Open command palette (⌘K or /)">⌘K Command</button>
-              <a class="btn btn-secondary btn-sm" href="#/app/tasks">Approvals${pendingCount ? ` (${pendingCount})` : ''}</a>
-              <a class="btn btn-primary btn-sm" href="#/app/overview">Run goal</a>
+              <button type="button" class="btn btn-ghost btn-sm" id="global-cmd-btn" title="Open command palette (⌘K or /)">⌘K</button>
+              <a class="btn btn-ghost btn-sm" href="#/app/tasks" aria-label="Notifications">Alerts${unreadNotifs ? ` (${unreadNotifs})` : ''}</a>
+              <a class="btn btn-secondary btn-sm" href="#/app/approvals">Approvals</a>
+              ${
+                signedIn && me
+                  ? `<div class="account-menu">
+                       <span class="account-name" title="${escapeHtml(me.user.email)}">${escapeHtml(me.user.fullName || me.user.email)}</span>
+                       <a class="btn btn-ghost btn-sm" href="#/app/settings">Settings</a>
+                       <button type="button" class="btn btn-ghost btn-sm" id="signout-btn">Sign out</button>
+                     </div>`
+                  : `<a class="btn btn-primary btn-sm" href="#/signin">Sign in</a>`
+              }
             </div>
           </header>
 
           ${
-            active?.isDemo
+            !signedIn && active?.isDemo
               ? `<div class="demo-banner">
                   <span><strong>DEMO / SAMPLE MODE:</strong> Viewing embedded fictional bakery fixture (not real customer data).</span>
                   <a href="#/app/projects" style="text-decoration:underline;font-weight:600">Add your real website →</a>
@@ -166,8 +214,8 @@ export function renderAppShell(root: HTMLElement, page: string): () => void {
           <main class="app-content" id="app-main"></main>
 
           <footer class="app-footer">
-            <span>© 2026 SequenceSky · Autonomous SEO Operating System</span>
-            <span>${backendLive ? 'Connected API mode' : 'Local browser-first · Zero secrets stored in browser'}</span>
+            <span>© 2026 SequenceSky · Autonomous Multi-Tenant SEO OS</span>
+            <span>${signedIn ? `${escapeHtml(me!.activeWorkspace.name)} · ${escapeHtml(me!.plan.name)} plan` : backendLive ? 'Connected API mode' : 'Local browser-first · Zero secrets stored in browser'}</span>
           </footer>
         </div>
       </div>
@@ -192,6 +240,13 @@ export function renderAppShell(root: HTMLElement, page: string): () => void {
       const val = (e.target as HTMLSelectElement).value;
       if (val) setActiveProject(val);
     });
+    root.querySelector('#top-workspace-switcher')?.addEventListener('change', (e) => {
+      const val = (e.target as HTMLSelectElement).value;
+      if (val) void switchWorkspace(val);
+    });
+    root.querySelector('#signout-btn')?.addEventListener('click', () => {
+      void signOut();
+    });
   };
 
   const onGlobalKey = (e: KeyboardEvent) => {
@@ -207,12 +262,14 @@ export function renderAppShell(root: HTMLElement, page: string): () => void {
   document.addEventListener('keydown', onGlobalKey);
 
   draw();
-  const unsub = subscribe(() => draw());
+  const unsubStore = subscribe(() => { if (!isAuthenticated()) draw(); });
+  const unsubSess = subscribeSession(() => draw());
   window.scrollTo({ top: 0, behavior: 'auto' });
 
   return () => {
     document.removeEventListener('keydown', onGlobalKey);
     viewCleanup?.();
-    unsub();
+    unsubStore();
+    unsubSess();
   };
 }

@@ -122,6 +122,38 @@ def run_checks():
             page.goto(f"{BASE_URL}/#/app/performance", wait_until="domcontentloaded")
             time.sleep(0.2)
             assert "Lighthouse JSON" in page.locator("#app-main").inner_text()
+
+            # 8b. Tasks 1–5 Auth, Pricing & Multi-Tenant Views
+            page.goto(f"{BASE_URL}/#/pricing", wait_until="domcontentloaded")
+            time.sleep(0.3)
+            pricing_text = page.locator("body").inner_text()
+            assert "$0" in pricing_text and "$19" in pricing_text and "$49" in pricing_text and "$99" in pricing_text
+            assert "coming soon" in pricing_text.lower()
+            page.screenshot(path=f"{SHOT_DIR}/08-pricing-proposed.png", full_page=False)
+
+            page.goto(f"{BASE_URL}/#/signin", wait_until="domcontentloaded")
+            time.sleep(0.3)
+            assert "Sign in to SequenceSky" in page.locator("body").inner_text()
+            page.screenshot(path=f"{SHOT_DIR}/09-signin.png", full_page=False)
+
+            page.goto(f"{BASE_URL}/#/signup", wait_until="domcontentloaded")
+            time.sleep(0.3)
+            signup_text = page.locator("body").inner_text()
+            assert "Individual / Solo" in signup_text and "Agency" in signup_text and "Business / Corp" in signup_text
+
+            for route, must_contain in [
+                ("reports", "Reports Library"),
+                ("guest-posts", "Guest-post & Digital PR"),
+                ("digital-pr", "Guest-post & Digital PR"),
+                ("approvals", "approval queue"),
+                ("team", "Multi-Tenant Workspace"),
+                ("billing", "Billing & Usage"),
+            ]:
+                page.goto(f"{BASE_URL}/#/app/{route}", wait_until="domcontentloaded")
+                time.sleep(0.25)
+                body_txt = page.locator("#app-main").inner_text()
+                assert must_contain.lower() in body_txt.lower(), f"Route #/app/{route} missing '{must_contain}' (got: {body_txt[:180]})"
+            page.screenshot(path=f"{SHOT_DIR}/10-billing-usage.png", full_page=False)
             ctx.close()
 
             # 9. Mobile 390px Forced 2D Fallback + Zero Horizontal Overflow
