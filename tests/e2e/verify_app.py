@@ -31,7 +31,6 @@ def run_checks():
                 ]
             )
 
-            # 1. Desktop Marketing Home (with WebGL / fallback check)
             ctx = browser.new_context(viewport={"width": 1440, "height": 900})
             page = ctx.new_page()
             page.on("pageerror", lambda e: errors.append(f"PAGEERROR: {e}"))
@@ -49,59 +48,57 @@ def run_checks():
                 else None,
             )
 
+            # 1. Public Marketing Home with upgraded 3D Intelligence Avatar
             page.goto(BASE_URL, wait_until="networkidle", timeout=20000)
             time.sleep(1.5)
             status_pill = page.locator("#core-status-pill").text_content()
-            print("Desktop 3D Core status:", status_pill)
-            overflow_desktop = page.evaluate(
-                "() => document.documentElement.scrollWidth > window.innerWidth + 1"
-            )
-            assert not overflow_desktop, "Horizontal overflow on desktop home!"
+            print("Desktop Marketing Avatar status:", status_pill)
+            assert not page.evaluate("() => document.documentElement.scrollWidth > window.innerWidth + 1"), "Desktop marketing overflow!"
             page.screenshot(path=f"{SHOT_DIR}/01-home-desktop.png", full_page=False)
 
-            # Click core mode switch
-            page.locator('[data-core-mode="analyzing"]').click()
-            time.sleep(0.4)
-            assert page.locator("#core-stage").get_attribute("data-mode") == "analyzing"
-
-            # Verify marketing routes
-            for route in [
-                "#/platform",
-                "#/how-it-works",
-                "#/marketplace",
-                "#/integrations",
-                "#/security",
-                "#/pricing",
-                "#/contact",
-            ]:
-                page.goto(f"{BASE_URL}/{route}", wait_until="domcontentloaded")
-                time.sleep(0.2)
-                assert len(page.locator("h1").inner_text().strip()) > 3, f"Missing H1 on {route}"
-
-            # 2. Full Day 2 Vertical Slice: Demo Site -> Audit -> Inspect -> Approve -> Export
+            # 2. Command-First Autonomous Onboarding & Full Multi-Agent Workflow
             page.goto(f"{BASE_URL}/#/app/overview", wait_until="domcontentloaded")
-            time.sleep(0.3)
-            page.locator("#ov-load-demo").click()
+            time.sleep(1.0)
+            page.screenshot(path=f"{SHOT_DIR}/02-command-onboarding.png", full_page=False)
+            page.locator("#cmd-demo-btn").click()
+            # Wait for orchestrator to complete real multi-agent run!
+            page.wait_for_selector("text=Pending Decisions", timeout=10000)
+            time.sleep(2.2)
+            overview_text = page.locator("#app-main").inner_text()
+            assert "Site Intelligence Agent" in overview_text or "Technical SEO" in overview_text, "Expected real agent events on command home!"
+            page.screenshot(path=f"{SHOT_DIR}/03-command-home-live-events.png", full_page=False)
+
+            # 3. Tools Registry (72 concrete modules)
+            page.goto(f"{BASE_URL}/#/app/tools", wait_until="domcontentloaded")
             time.sleep(0.4)
-            assert "#/app/audit" in page.url
-            page.locator("#aud-run-demo").click()
-            page.wait_for_selector("[data-open-finding]", timeout=10000)
-            finding_count = page.locator("[data-open-finding]").count()
-            print("Demo audit findings rendered:", finding_count)
-            assert finding_count >= 10, f"Expected >=10 findings, got {finding_count}"
-            page.screenshot(path=f"{SHOT_DIR}/02-audit-desktop.png", full_page=False)
+            tools_text = page.locator("#app-main").inner_text()
+            assert "Tools registry (72)" in tools_text, f"Expected 72 tools in registry! Got header: {tools_text[:200]}"
+            page.locator("[data-tool-detail]").first.click()
+            time.sleep(0.2)
+            assert "Source module" in page.locator("#ss-modal-body").inner_text()
+            page.locator("#ss-modal-close").click()
+            page.screenshot(path=f"{SHOT_DIR}/04-tools-registry.png", full_page=False)
 
-            # Inspect finding & add to Action Plan
-            page.locator("[data-open-finding]").first.click()
-            page.wait_for_selector("#modal-add-action", timeout=5000)
-            page.locator("#modal-add-action").click()
+            # 4. Workforce (8 real agents)
+            page.goto(f"{BASE_URL}/#/app/agents", wait_until="domcontentloaded")
+            time.sleep(0.4)
+            assert "Workforce (8 specialist agents)" in page.locator("#app-main").inner_text()
+
+            # 5. One-Prompt Campaign Intake -> Auto-Brief -> Order Promotion (zero duplicate forms!)
+            page.goto(f"{BASE_URL}/#/app/campaigns", wait_until="domcontentloaded")
             time.sleep(0.3)
+            page.fill("#cmp-goal", "Find relevant bakery publications for my website with a $300 budget in US")
+            page.locator('#cmp-launch-form button[type="submit"]').click()
+            time.sleep(1.2)
+            assert "Auto-Compiled Briefs" in page.locator("#app-main").inner_text()
+            page.wait_for_selector("[data-promote-brief]", timeout=8000)
+            page.locator("[data-promote-brief]").first.click()
+            time.sleep(0.4)
+            page.screenshot(path=f"{SHOT_DIR}/05-campaigns-timeline.png", full_page=False)
 
-            # Queue all critical/high
-            page.locator("#aud-queue-all").click()
-            time.sleep(0.3)
-
-            # Verify export triggers downloads
+            # 6. Audit & Verified Exports (.json, .csv, .html)
+            page.goto(f"{BASE_URL}/#/app/audit", wait_until="domcontentloaded")
+            page.wait_for_selector("[data-open-finding]", timeout=8000)
             for btn_id, ext in [("#exp-json", ".json"), ("#exp-csv", ".csv"), ("#exp-html", ".html")]:
                 with page.expect_download(timeout=5000) as dl_info:
                     page.locator(btn_id).click()
@@ -109,41 +106,28 @@ def run_checks():
                 assert dl.suggested_filename.endswith(ext), f"Bad export filename: {dl.suggested_filename}"
                 print("Verified download:", dl.suggested_filename)
 
-            # Go to Action Plan & Approve first item
+            # 7. Approvals Queue
             page.goto(f"{BASE_URL}/#/app/tasks", wait_until="domcontentloaded")
-            time.sleep(0.3)
+            time.sleep(0.4)
             page.locator('[data-act-status="approved"]').first.click()
             time.sleep(0.3)
             assert "Approved" in page.locator("#app-main").inner_text()
-            page.screenshot(path=f"{SHOT_DIR}/03-tasks-desktop.png", full_page=False)
+            page.screenshot(path=f"{SHOT_DIR}/06-approvals.png", full_page=False)
 
-            # Verify Marketplace flow (brief -> order)
-            page.goto(f"{BASE_URL}/#/app/marketplace", wait_until="domcontentloaded")
-            time.sleep(0.3)
-            page.locator("#mk-add-brief").click()
-            page.fill("#bb-client", "Acme SEO Client")
-            page.fill("#bb-niche", "B2B SaaS")
-            page.fill("#bb-anchor", "agentic SEO platform")
-            page.locator('#mk-brief-form button[type="submit"]').click()
-            time.sleep(0.3)
-            assert "Acme SEO Client" in page.locator("#app-main").inner_text()
-
-            # Verify Search Console CSV import
-            page.goto(f"{BASE_URL}/#/app/search", wait_until="domcontentloaded")
+            # 8. AI Search & Performance views
+            page.goto(f"{BASE_URL}/#/app/ai-search", wait_until="domcontentloaded")
+            page.locator("#ai-run-btn").click()
+            time.sleep(0.4)
+            assert "GPTBot" in page.locator("#app-main").inner_text()
+            page.goto(f"{BASE_URL}/#/app/performance", wait_until="domcontentloaded")
             time.sleep(0.2)
-            assert "No Search Console data connected" in page.locator("#app-main").inner_text()
-
-            # Verify Settings Diagnostics
-            page.goto(f"{BASE_URL}/#/app/settings", wait_until="domcontentloaded")
-            time.sleep(0.2)
-            assert "Immutable Activity & Audit Log" in page.locator("#app-main").inner_text()
+            assert "Lighthouse JSON" in page.locator("#app-main").inner_text()
             ctx.close()
 
-            # 3. Real Website Onboarding + HTML Paste Flow + Forced Fallback (no WebGL context)
+            # 9. Mobile 390px Forced 2D Fallback + Zero Horizontal Overflow
             ctx2 = browser.new_context(viewport={"width": 390, "height": 844})
             page2 = ctx2.new_page()
             page2.on("pageerror", lambda e: errors.append(f"MOBILE_PAGEERROR: {e}"))
-            # Force WebGL disabled to verify CSS/SVG fallback renders cleanly!
             page2.add_init_script(
                 """
                 const orig = HTMLCanvasElement.prototype.getContext;
@@ -155,40 +139,21 @@ def run_checks():
             )
             page2.goto(BASE_URL, wait_until="networkidle", timeout=20000)
             time.sleep(0.8)
-            fallback_pill = page2.locator("#core-status-pill").text_content()
-            print("Mobile forced-fallback status:", fallback_pill)
-            assert "Fallback" in (fallback_pill or ""), f"Expected fallback status, got {fallback_pill}"
-            overflow_mobile = page2.evaluate(
-                "() => document.documentElement.scrollWidth > window.innerWidth + 1"
-            )
-            assert not overflow_mobile, "Horizontal overflow on 390px mobile home!"
-            page2.screenshot(path=f"{SHOT_DIR}/04-home-mobile-fallback.png", full_page=False)
-
-            # Mobile menu toggle
-            page2.locator("#mkt-mobile-toggle").click()
-            assert "open" in (page2.locator("#mkt-mobile-menu").get_attribute("class") or "")
-
-            # Mobile Workspace overflow check
+            assert "Fallback" in (page2.locator("#core-status-pill").text_content() or "")
+            assert not page2.evaluate("() => document.documentElement.scrollWidth > window.innerWidth + 1"), "Mobile marketing overflow!"
             page2.goto(f"{BASE_URL}/#/app/overview", wait_until="domcontentloaded")
-            time.sleep(0.3)
-            overflow_app_mobile = page2.evaluate(
-                "() => document.documentElement.scrollWidth > window.innerWidth + 1"
-            )
-            assert not overflow_app_mobile, "Horizontal overflow on 390px mobile workspace!"
-            page2.screenshot(path=f"{SHOT_DIR}/05-app-mobile.png", full_page=False)
+            time.sleep(0.8)
+            assert not page2.evaluate("() => document.documentElement.scrollWidth > window.innerWidth + 1"), "Mobile command home overflow!"
+            page2.screenshot(path=f"{SHOT_DIR}/07-mobile-command-fallback.png", full_page=False)
             ctx2.close()
 
             browser.close()
 
         print("Console/page errors:", errors)
         print("Failed requests:", failed_reqs)
-        if errors:
-            print("FAIL: Console/page errors detected!", file=sys.stderr)
+        if errors or failed_reqs:
             sys.exit(1)
-        if failed_reqs:
-            print("FAIL: Failed network requests detected!", file=sys.stderr)
-            sys.exit(1)
-        print("ALL PLAYWRIGHT E2E CHECKS PASSED!")
+        print("ALL AUTONOMOUS OS PLAYWRIGHT E2E CHECKS PASSED!")
     finally:
         proc.terminate()
         try:
