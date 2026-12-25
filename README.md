@@ -1,37 +1,22 @@
-# SequenceSky Agentic SEO — Frontend Preview
+# SequenceSky — Agentic SEO Website
 
-A lightweight, static browser-first frontend prototype for SequenceSky. It is intentionally plain HTML, CSS and JavaScript so it can be hosted on Cloudflare Pages without a build step.
+A responsive, motion-led marketing website for SequenceSky. This is a custom implementation inspired by the broad visual direction of premium dark AI/SaaS websites: cinematic hero, luminous central 3D object, restrained purple/cyan lighting, editorial typography, structured product storytelling and smooth scroll reveals. It does not copy Aovix's proprietary source, layouts, illustrations or assets.
+
+## Files
+- `index.html` — page structure and content
+- `styles.css` — responsive visual system, layouts, animation and reduced-motion support
+- `app.js` — navigation, scroll reveals, progress indicator and procedural Three.js intelligence core
 
 ## Preview locally
-
-Open `index.html` in a modern browser, or serve this folder with any static file server. The 3D avatar loads Three.js from jsDelivr when WebGL is available; a reduced-motion setting skips the animation.
+Open `index.html` in a modern browser. The 3D core uses Three.js from cdnjs and fonts from Google Fonts; those two details require internet access. If WebGL or the CDN is unavailable, the rest of the page remains readable.
 
 ## Deploy to Cloudflare Pages
+1. Push these files to the root of a GitHub repository.
+2. In Cloudflare Pages, create a project and connect the repository.
+3. Framework preset: **None**.
+4. Build command: leave blank.
+5. Build output directory: `/` (repository root).
+6. Deploy.
 
-1. Create a new GitHub repository (suggested name: `sequencesky-agentic-seo`).
-2. Upload the contents of this folder to the repository root.
-3. In Cloudflare Pages, create a project connected to that repository.
-4. Choose **None** as the framework preset. Leave build command empty. Set output directory to `/`.
-5. Deploy. No backend or secrets are required for this frontend preview.
-
-## Important preview boundaries
-
-- All dashboard counts, inbox items, order records and activity are illustrative sample data.
-- The workflow planner creates a simulated execution plan only. It does not crawl websites, send email, negotiate, place orders, change sites, or call AI providers.
-- Integration buttons are catalogue previews. Do not enter real API keys; the secure BYOK/MCP connection layer is a separate backend task.
-- No credentials are collected or persisted by this preview.
-- Provider availability, API access and quotas depend on each provider's current terms and customer account.
-
-## Project files
-
-- `index.html` — all screens and semantic structure
-- `styles.css` — responsive visual system and interaction states
-- `app.js` — navigation, preview data, simulated workflow and lazy-loaded 3D avatar
-
-## Performance notes
-
-- No framework or bundler.
-- No Python or local runtime.
-- Three.js is dynamically imported only for the avatar canvas.
-- Pixel ratio is capped and reduced-motion preferences are respected.
-- Browser-based crawling and AI inference are not implemented in this visual preview; those require careful resource budgets and browser capability testing.
+## Important
+This is a public-facing marketing website prototype, not the logged-in SEO application and not a working backend. Forms, model connections, agent execution, billing and data integrations are not represented as live features. No credentials are collected. The central 3D object is generated procedurally in the browser; it is not a pre-rendered 4K video or a downloaded 3D model. Rendering resolution is device-pixel-ratio aware and capped for performance.
