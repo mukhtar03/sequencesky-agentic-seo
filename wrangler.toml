@@ -1,0 +1,15 @@
+# Cloudflare Worker Configuration for SequenceSky API
+# Uses your EXISTING Cloudflare + Supabase accounts (100% Free Tier, NO Render needed).
+# Set secrets in Cloudflare Dashboard -> Workers -> sequencesky-api -> Settings -> Variables and Secrets:
+#   SUPABASE_URL
+#   SUPABASE_SERVICE_ROLE_KEY   (Secret — NEVER expose in browser / VITE_*)
+#   SESSION_SECRET              (Secret — random 32+ char string)
+#   ENCRYPTION_KEY              (Secret — random 32+ char string for AES-256-GCM vault)
+#   WEBHOOK_SECRET              (Secret — random 24+ char string)
+
+name = "sequencesky-api"
+main = "worker/src/index.ts"
+compatibility_date = "2026-12-01"
+
+[vars]
+ALLOWED_ORIGINS = "https://mukhtar03.github.io,https://sequencesky.com"
