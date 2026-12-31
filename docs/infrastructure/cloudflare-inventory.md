@@ -45,14 +45,19 @@
 | **Vouch** *(Widget Creation Platform)* | `vouch.sequencesky.com` | Incomplete — **DO NOT TOUCH** | Separate product from SEO. Preserve all DNS, Workers, Pages, secrets, and deployments. Audit only. |
 | **SequenceSky Agentic SEO** | TBD (awaiting approval) | Not yet deployed on Cloudflare | Currently repo `wrangler.toml` references legacy name `sequencesky-api`; will rename to `sequencesky-seo-api-prod` / `sequencesky-seo-api-dev` upon approval. |
 
-## Planned Resources for SequenceSky SEO (Not Created Yet)
+## Observed & Planned Resources for SequenceSky SEO
 
 | Resource Name | Type | Env | Purpose | Secrets (Names Only) | Status |
 |---|---|---|---|---|---|
-| `sequencesky-seo-web-prod` | Cloudflare Pages | `prod` | Vite SPA frontend (`dist/`) | Public build vars only (`VITE_API_BASE_URL`, `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`) | **PLANNED** |
-| `sequencesky-seo-api-prod` | Cloudflare Worker | `prod` | Secure API, SSRF-safe crawl, agent execution, BYOK vault | `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `ENCRYPTION_KEY`, `WEBHOOK_SECRET` | **PLANNED** |
+| `sequencesky-agentic-seo` | Cloudflare Worker | `prod` | Secure API, SSRF-safe crawl, agent execution, BYOK vault (`wrangler.toml` aligned at `4010d1a`) | `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `ENCRYPTION_KEY`, `WEBHOOK_SECRET` | **DEPLOYED — `NEEDS_CONNECTION`** *(waiting for Worker secrets; screenshot confirmed live JSON response)* |
+| `sequencesky-seo-web-prod` | Cloudflare Pages | `prod` | Vite SPA frontend (`dist/`) | Public build vars only (`VITE_API_BASE_URL`, `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`) | **PLANNED** *(GitHub Pages currently live as interim static host)* |
 | `sequencesky-seo-web-dev` | Cloudflare Pages | `dev` | Development / staging frontend | Public dev build vars only | **PLANNED** |
 | `sequencesky-seo-api-dev` | Cloudflare Worker | `dev` | Development / staging API | Dev-scoped `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `ENCRYPTION_KEY`, `WEBHOOK_SECRET` | **PLANNED** |
+
+### Known Issues to Resolve in Cloudflare Dashboard
+1. **Worker secrets pending:** Add the 5 encrypted secrets above to `sequencesky-agentic-seo → Settings → Variables and Secrets`, then redeploy.
+2. **Custom domain typo:** Remove `seo.sequencesky.com.sequencesky.com` (fails Universal SSL) and add single-level `seo-api.sequencesky.com` for the Worker API (and `seo.sequencesky.com` for the Pages frontend).
+3. **Git banner:** Reconnect GitHub to `sequencesky-agentic-seo` if prompted in **Settings → Builds**.
 
 ### Services Intentionally NOT Created (Unnecessary for MVP)
 - **R2** — Not needed yet (audit results, evidence, and reports fit comfortably in Postgres).
