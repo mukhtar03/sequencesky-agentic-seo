@@ -6,6 +6,16 @@ export interface SbResult<T> {
   data: T;
 }
 
+const SEO_TABLE_PREFIX = 'seo_';
+
+function mapSeoTablePath(path: string): string {
+  const qIdx = path.indexOf('?');
+  const table = qIdx === -1 ? path : path.slice(0, qIdx);
+  const query = qIdx === -1 ? '' : path.slice(qIdx);
+  const mappedTable = table.startsWith(SEO_TABLE_PREFIX) ? table : `${SEO_TABLE_PREFIX}${table}`;
+  return `${mappedTable}${query}`;
+}
+
 export async function sbFetch<T>(
   env: WorkerEnv,
   path: string,
@@ -19,7 +29,7 @@ export async function sbFetch<T>(
     'Content-Type': 'application/json',
   };
   if (options.prefer) headers.Prefer = options.prefer;
-  const resp = await fetchImpl(`${base}/rest/v1/${path}`, {
+  const resp = await fetchImpl(`${base}/rest/v1/${mapSeoTablePath(path)}`, {
     method: options.method ?? 'GET',
     headers,
     body: options.body !== undefined ? JSON.stringify(options.body) : undefined,

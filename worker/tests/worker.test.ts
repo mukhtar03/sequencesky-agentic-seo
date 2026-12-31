@@ -25,12 +25,12 @@ function createMockSupabaseFetch(usersByToken: Record<string, MockAuthUser>) {
   };
 
   const conflictKeys: Record<string, string[]> = {
-    profiles: ['id'],
-    usage_counters: ['workspace_id', 'period'],
-    workspace_memberships: ['workspace_id', 'user_id'],
-    client_assignments: ['workspace_id', 'client_id', 'user_id'],
-    team_memberships: ['workspace_id', 'team_id', 'user_id'],
-    integration_secrets: ['workspace_id', 'provider'],
+    seo_profiles: ['id'],
+    seo_usage_counters: ['workspace_id', 'period'],
+    seo_workspace_memberships: ['workspace_id', 'user_id'],
+    seo_client_assignments: ['workspace_id', 'client_id', 'user_id'],
+    seo_team_memberships: ['workspace_id', 'team_id', 'user_id'],
+    seo_integration_secrets: ['workspace_id', 'provider'],
   };
 
   const mockFetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
@@ -38,6 +38,12 @@ function createMockSupabaseFetch(usersByToken: Record<string, MockAuthUser>) {
     const url = new URL(urlStr);
     const method = (init?.method || 'GET').toUpperCase();
     const headers = new Headers(init?.headers || {});
+
+    // Mocked public website crawl target for SSRF-safe crawl test
+    if (url.hostname === 'crawl-target.example.com') {
+      const html = '<html><head><title>Short</title></head><body><h1>One</h1><h1>Two</h1><p>Hello SEO world</p><img src="/a.png"></body></html>';
+      return new Response(html, { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+    }
 
     // Supabase Auth endpoint
     if (url.pathname === '/auth/v1/user') {
@@ -48,9 +54,12 @@ function createMockSupabaseFetch(usersByToken: Record<string, MockAuthUser>) {
       return new Response(JSON.stringify(user), { status: 200, headers: { 'Content-Type': 'application/json' } });
     }
 
-    // Supabase PostgREST endpoint
+    // Supabase PostgREST endpoint (enforce seo_ prefix)
     if (url.pathname.startsWith('/rest/v1/')) {
       const tableName = url.pathname.slice('/rest/v1/'.length);
+      if (!tableName.startsWith('seo_')) {
+        return new Response(JSON.stringify({ error: `Expected seo_ prefix, got ${tableName}` }), { status: 400 });
+      }
       const rows = getTable(tableName);
 
       const matches = (row: Record<string, unknown>) => {
@@ -281,7 +290,7 @@ describe('Cloudflare Worker multi-tenant Tasks 1–5 API', () => {
     }), BASE_ENV, mockFetch)).status).toBe(409);
 
     // Budget limit check
-    const mems = tables.get('workspace_memberships')!;
+    const mems = tables.get('seo_workspace_memberships')!;
     const corpMem = mems.find((m) => m.workspace_id === corpWs && m.user_id === 'usr_corp')!;
     corpMem.approval_budget_limit = 300;
     expect((await handleWorkerRequest(apiReq(`/api/approvals/${apr.id}/decide`, {
@@ -297,7 +306,7 @@ describe('Cloudflare Worker multi-tenant Tasks 1–5 API', () => {
     expect(dec1.ok).toBe(true);
     expect(dec1.resumedRun).toBe(true);
 
-    const runs = tables.get('agent_runs')!;
+    const runs = tables.get('seo_agent_runs')!;
     expect(runs.find((r) => r.id === run.id)?.status).toBe('executing');
 
     // Duplicate click with same idempotency key replays cleanly
@@ -352,5 +361,38 @@ describe('Cloudflare Worker multi-tenant Tasks 1–5 API', () => {
     const sigHex = Array.from(new Uint8Array(sigBuf)).map((b) => b.toString(16).padStart(2, '0')).join('');
     expect(await verifyWebhookHmac(payload, sigHex, BASE_ENV.WEBHOOK_SECRET!)).toBe(true);
     expect(await verifyWebhookHmac(payload, 'bad_sig', BASE_ENV.WEBHOOK_SECRET!)).toBe(false);
+  });
+
+  it('blocks SSRF crawl URLs, executes real HTML crawl, persists findings/evidence, and generates action plan', async () => {
+    const { mockFetch } = createMockSupabaseFetch(USERS);
+    const me = (await (await handleWorkerRequest(apiReq('/api/me', { token: 'tok_solo' }), BASE_ENV, mockFetch)).json()) as { activeWorkspace: { id: string } };
+    const wsId = me.activeWorkspace.id;
+
+    // SSRF target must be rejected
+    const ssrfRes = await handleWorkerRequest(apiReq('/api/crawls', {
+      method: 'POST', token: 'tok_solo', wsId, body: { url: 'http://169.254.169.254/latest/meta-data/' },
+    }), BASE_ENV, mockFetch);
+    expect(ssrfRes.status).toBe(400);
+
+    // Public target crawl persists crawl, page, findings, evidence, and action plan
+    const crawlRes = await handleWorkerRequest(apiReq('/api/crawls', {
+      method: 'POST', token: 'tok_solo', wsId, body: { url: 'https://crawl-target.example.com' },
+    }), BASE_ENV, mockFetch);
+    expect(crawlRes.status).toBe(201);
+    const crawlJson = (await crawlRes.json()) as {
+      crawl: { id: string; status: string; findings_count: number };
+      findings: Array<{ id: string }>;
+      evidence: Array<{ id: string }>;
+    };
+    expect(crawlJson.crawl.status).toBe('completed');
+    expect(crawlJson.findings.length).toBeGreaterThan(0);
+    expect(crawlJson.evidence.length).toBe(crawlJson.findings.length);
+
+    const planRes = await handleWorkerRequest(apiReq('/api/action-plans', {
+      method: 'POST', token: 'tok_solo', wsId, body: { crawlRunId: crawlJson.crawl.id, title: 'Fix Crawl Issues' },
+    }), BASE_ENV, mockFetch);
+    expect(planRes.status).toBe(201);
+    const planJson = (await planRes.json()) as { plan: { items_json: unknown[] } };
+    expect(planJson.plan.items_json.length).toBe(crawlJson.findings.length);
   });
 });

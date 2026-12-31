@@ -1,15 +1,29 @@
-# Cloudflare Worker Configuration for SequenceSky API
-# Uses your EXISTING Cloudflare + Supabase accounts (100% Free Tier, NO Render needed).
-# Set secrets in Cloudflare Dashboard -> Workers -> sequencesky-api -> Settings -> Variables and Secrets:
+# Cloudflare Worker Configuration — SequenceSky Agentic SEO API
+# Naming convention: sequencesky-<product>-<component>-<env>
+# Dedicated Supabase project: sequencesky-seo-prod (xrnsgwxqoucprahlnijt) — isolated from Vouch.
+#
+# Required Encrypted Secrets (set via Cloudflare Dashboard or wrangler secret put; NEVER commit!):
 #   SUPABASE_URL
+#   SUPABASE_ANON_KEY
 #   SUPABASE_SERVICE_ROLE_KEY   (Secret — NEVER expose in browser / VITE_*)
-#   SESSION_SECRET              (Secret — random 32+ char string)
 #   ENCRYPTION_KEY              (Secret — random 32+ char string for AES-256-GCM vault)
 #   WEBHOOK_SECRET              (Secret — random 24+ char string)
 
-name = "sequencesky-api"
+name = "sequencesky-seo-api-prod"
 main = "worker/src/index.ts"
-compatibility_date = "2026-12-01"
+compatibility_date = "2026-12-31"
+
+[observability]
+enabled = true
+
+[observability.traces]
+enabled = true
 
 [vars]
-ALLOWED_ORIGINS = "https://mukhtar03.github.io,https://sequencesky.com"
+ALLOWED_ORIGINS = "https://sequencesky-seo-web-prod.pages.dev,https://mukhtar03.github.io,https://sequencesky.com"
+
+[env.dev]
+name = "sequencesky-seo-api-dev"
+
+[env.dev.vars]
+ALLOWED_ORIGINS = "https://sequencesky-seo-web-dev.pages.dev,http://localhost:5173,http://127.0.0.1:5173"

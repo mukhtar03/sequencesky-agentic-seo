@@ -1,3 +1,4 @@
+import { buildActionPlanItems, deriveFindingsFromSignals, extractHtmlSignals, safeFetchHtml } from './crawler';
 import { PLANS, checkNumericLimit } from './plans';
 import {
   decryptSecret,
@@ -1361,6 +1362,217 @@ export async function handleWorkerRequest(
       if (isClientPortalRole(ctx.membership.role)) return jsonResp(403, { error: 'Client portal cannot access internal audit log.' }, origin);
       const r = await sbFetch<unknown[]>(env, `audit_logs?${wsEq}&order=created_at.desc&limit=100`, {}, fetchImpl);
       return jsonResp(200, { logs: r.ok ? r.data : [] }, origin);
+    }
+
+    // --- Real SSRF-Safe Crawls, Findings, Evidence & Action Plans ---
+    if (url.pathname === '/api/crawls' && request.method === 'GET') {
+      const r = await sbFetch<unknown[]>(env, `crawl_runs?${wsEq}&order=started_at.desc&limit=50`, {}, fetchImpl);
+      return jsonResp(200, { crawls: r.ok ? r.data : [] }, origin);
+    }
+    if (url.pathname === '/api/crawls' && request.method === 'POST') {
+      if (!ctx.permissions.runAgents) return jsonResp(403, { error: 'Insufficient permission to run site crawls.' }, origin);
+      const body = await readBody();
+      const targetUrl = String(body.url || '').trim();
+      const projectId = body.projectId ? String(body.projectId) : null;
+      const siteId = body.siteId ? String(body.siteId) : null;
+      const urlCheck = validateSafePublicUrl(targetUrl);
+      if (!urlCheck.ok) {
+        return jsonResp(400, { error: `SSRF guard blocked URL: ${urlCheck.reason}`, code: 'SSRF_BLOCKED' }, origin);
+      }
+
+      const crawlId = randomId('crw');
+      const runId = randomId('run');
+      const startedAt = new Date().toISOString();
+      await sbFetch(env, 'crawl_runs', {
+        method: 'POST',
+        body: {
+          id: crawlId,
+          workspace_id: wsId,
+          project_id: projectId,
+          site_id: siteId,
+          target_url: urlCheck.url.toString(),
+          status: 'running',
+          pages_crawled: 0,
+          findings_count: 0,
+          started_by: ctx.user.id,
+          started_at: startedAt,
+        },
+        prefer: 'return=minimal',
+      }, fetchImpl);
+      await sbFetch(env, 'workflow_events', {
+        method: 'POST',
+        body: {
+          id: randomId('evt'),
+          workspace_id: wsId,
+          run_id: runId,
+          department: 'site-intelligence',
+          type: 'crawl.started',
+          message: `Started SSRF-safe crawl for ${urlCheck.url.toString()}`,
+        },
+        prefer: 'return=minimal',
+      }, fetchImpl);
+
+      const fetched = await safeFetchHtml(urlCheck.url.toString(), fetchImpl);
+      if (!fetched.ok) {
+        const failedAt = new Date().toISOString();
+        await sbFetch(env, `crawl_runs?${wsEq}&id=eq.${encodeURIComponent(crawlId)}`, {
+          method: 'PATCH',
+          body: { status: 'failed', error_message: fetched.error, completed_at: failedAt },
+          prefer: 'return=minimal',
+        }, fetchImpl);
+        await sbFetch(env, 'workflow_events', {
+          method: 'POST',
+          body: {
+            id: randomId('evt'),
+            workspace_id: wsId,
+            run_id: runId,
+            department: 'site-intelligence',
+            type: 'crawl.failed',
+            message: `Crawl failed: ${fetched.error}`,
+          },
+          prefer: 'return=minimal',
+        }, fetchImpl);
+        return jsonResp(502, { crawlId, status: 'failed', error: fetched.error }, origin);
+      }
+
+      const signals = extractHtmlSignals(fetched.finalUrl, fetched.status, fetched.contentType, fetched.html);
+      const pageId = randomId('pg');
+      await sbFetch(env, 'crawl_pages', {
+        method: 'POST',
+        body: { id: pageId, workspace_id: wsId, crawl_run_id: crawlId, ...signals },
+        prefer: 'return=minimal',
+      }, fetchImpl);
+
+      const derived = deriveFindingsFromSignals(signals);
+      const savedFindings: Array<Record<string, unknown>> = [];
+      const savedEvidence: Array<Record<string, unknown>> = [];
+      for (const f of derived) {
+        const findingId = randomId('fnd');
+        const findingRow = {
+          id: findingId,
+          workspace_id: wsId,
+          project_id: projectId,
+          crawl_run_id: crawlId,
+          category: f.category,
+          severity: f.severity,
+          title: f.title,
+          description: f.description,
+          recommendation: f.recommendation,
+          affected_url: f.affected_url,
+          status: 'open',
+        };
+        await sbFetch(env, 'findings', { method: 'POST', body: findingRow, prefer: 'return=minimal' }, fetchImpl);
+        savedFindings.push(findingRow);
+
+        const evRow = {
+          id: randomId('evd'),
+          workspace_id: wsId,
+          project_id: projectId,
+          crawl_run_id: crawlId,
+          finding_id: findingId,
+          source_url: f.affected_url,
+          signal_type: f.signal_type,
+          snippet: f.evidence_snippet,
+          metadata_json: { http_status: signals.http_status },
+        };
+        await sbFetch(env, 'evidence', { method: 'POST', body: evRow, prefer: 'return=minimal' }, fetchImpl);
+        savedEvidence.push(evRow);
+      }
+
+      const completedAt = new Date().toISOString();
+      const summary = `Crawled ${signals.url} (HTTP ${signals.http_status}): ${savedFindings.length} finding(s), ${signals.word_count} words.`;
+      await sbFetch(env, `crawl_runs?${wsEq}&id=eq.${encodeURIComponent(crawlId)}`, {
+        method: 'PATCH',
+        body: {
+          status: 'completed',
+          pages_crawled: 1,
+          findings_count: savedFindings.length,
+          summary,
+          completed_at: completedAt,
+        },
+        prefer: 'return=minimal',
+      }, fetchImpl);
+      await sbFetch(env, 'workflow_events', {
+        method: 'POST',
+        body: {
+          id: randomId('evt'),
+          workspace_id: wsId,
+          run_id: runId,
+          department: 'technical-seo',
+          type: 'crawl.completed',
+          message: summary,
+        },
+        prefer: 'return=minimal',
+      }, fetchImpl);
+      await bumpUsage(env, wsId, 'agent_runs_count', fetchImpl);
+      await writeAudit(env, wsId, ctx.user, 'crawl.completed', 'crawl_run', crawlId, summary, fetchImpl);
+
+      return jsonResp(201, {
+        crawl: {
+          id: crawlId,
+          project_id: projectId,
+          site_id: siteId,
+          target_url: signals.url,
+          status: 'completed',
+          pages_crawled: 1,
+          findings_count: savedFindings.length,
+          summary,
+          started_at: startedAt,
+          completed_at: completedAt,
+        },
+        page: { id: pageId, ...signals },
+        findings: savedFindings,
+        evidence: savedEvidence,
+      }, origin);
+    }
+
+    if (url.pathname === '/api/findings' && request.method === 'GET') {
+      const crawlFilter = url.searchParams.get('crawl_run_id');
+      const extra = crawlFilter ? `&crawl_run_id=eq.${encodeURIComponent(crawlFilter)}` : '';
+      const r = await sbFetch<unknown[]>(env, `findings?${wsEq}${extra}&order=created_at.desc&limit=100`, {}, fetchImpl);
+      return jsonResp(200, { findings: r.ok ? r.data : [] }, origin);
+    }
+
+    if (url.pathname === '/api/evidence' && request.method === 'GET') {
+      const crawlFilter = url.searchParams.get('crawl_run_id');
+      const extra = crawlFilter ? `&crawl_run_id=eq.${encodeURIComponent(crawlFilter)}` : '';
+      const r = await sbFetch<unknown[]>(env, `evidence?${wsEq}${extra}&order=verified_at.desc&limit=100`, {}, fetchImpl);
+      return jsonResp(200, { evidence: r.ok ? r.data : [] }, origin);
+    }
+
+    if (url.pathname === '/api/action-plans' && request.method === 'GET') {
+      const r = await sbFetch<unknown[]>(env, `action_plans?${wsEq}&order=created_at.desc&limit=50`, {}, fetchImpl);
+      return jsonResp(200, { plans: r.ok ? r.data : [] }, origin);
+    }
+    if (url.pathname === '/api/action-plans' && request.method === 'POST') {
+      if (!ctx.permissions.createRecords) return jsonResp(403, { error: 'Insufficient permission.' }, origin);
+      const body = await readBody();
+      const crawlRunId = body.crawlRunId ? String(body.crawlRunId) : null;
+      const projectId = body.projectId ? String(body.projectId) : null;
+      const filter = crawlRunId ? `&crawl_run_id=eq.${encodeURIComponent(crawlRunId)}` : projectId ? `&project_id=eq.${encodeURIComponent(projectId)}` : '';
+      const fRes = await sbFetch<Array<{ id: string; title: string; severity: string; category: string; recommendation: string; affected_url: string }>>(
+        env,
+        `findings?${wsEq}${filter}&order=created_at.desc&limit=50`,
+        {},
+        fetchImpl,
+      );
+      const items = buildActionPlanItems(fRes.ok && Array.isArray(fRes.data) ? fRes.data : []);
+      const plan = {
+        id: randomId('pln'),
+        workspace_id: wsId,
+        project_id: projectId,
+        crawl_run_id: crawlRunId,
+        title: String(body.title || 'Technical SEO Action Plan').slice(0, 160),
+        summary: items.length
+          ? `Prioritized plan generated from ${items.length} verified finding(s).`
+          : 'No open findings found yet. Run a site crawl first.',
+        items_json: items,
+        status: 'active',
+        created_by: ctx.user.id,
+      };
+      await sbFetch(env, 'action_plans', { method: 'POST', body: plan, prefer: 'return=minimal' }, fetchImpl);
+      await writeAudit(env, wsId, ctx.user, 'action_plan.created', 'action_plan', plan.id, plan.summary, fetchImpl);
+      return jsonResp(201, { plan }, origin);
     }
 
     return jsonResp(404, { error: 'Not found' }, origin);
