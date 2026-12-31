@@ -9,7 +9,7 @@
 #   ENCRYPTION_KEY              (Secret — random 32+ char string for AES-256-GCM vault)
 #   WEBHOOK_SECRET              (Secret — random 24+ char string)
 
-name = "sequencesky-seo-api-prod"
+name = "sequencesky-agentic-seo"
 main = "worker/src/index.ts"
 compatibility_date = "2026-12-31"
 
@@ -20,7 +20,7 @@ enabled = true
 enabled = true
 
 [vars]
-ALLOWED_ORIGINS = "https://sequencesky-seo-web-prod.pages.dev,https://mukhtar03.github.io,https://sequencesky.com"
+ALLOWED_ORIGINS = "https://seo.sequencesky.com,https://sequencesky-seo-web-prod.pages.dev,https://mukhtar03.github.io,https://sequencesky.com"
 
 [env.dev]
 name = "sequencesky-seo-api-dev"
